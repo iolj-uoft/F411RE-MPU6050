@@ -1,0 +1,25 @@
+# 編譯產物
+Debug/
+Release/
+build/
+*.o
+*.d
+*.elf
+*.bin
+*.hex
+*.map
+*.list
+*.su
+
+# Eclipse / CubeIDE 個人設定
+.settings/
+.metadata/
+*.launch
+RemoteSystemsTempFiles/
+
+# 作業系統雜檔
+.DS_Store
+Thumbs.db
+
+# Obsidian 的工作區狀態(筆記本身要追,這個不用)
+notes/.obsidian/workspace*
