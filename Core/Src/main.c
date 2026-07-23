@@ -22,6 +22,7 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include <stdio.h>
+#include <math.h>
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -31,7 +32,7 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-
+#define MPU_ADDR (0x68 << 1)
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -41,11 +42,12 @@
 
 /* Private variables ---------------------------------------------------------*/
 I2C_HandleTypeDef hi2c1;
+I2C_HandleTypeDef hi2c2;
 
 UART_HandleTypeDef huart2;
 
 /* USER CODE BEGIN PV */
-
+float gyro_bias_x = 0, gyro_bias_y = 0, gyro_bias_z = 0;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -53,6 +55,7 @@ void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
 static void MX_I2C1_Init(void);
 static void MX_USART2_UART_Init(void);
+static void MX_I2C2_Init(void);
 /* USER CODE BEGIN PFP */
 
 /* USER CODE END PFP */
@@ -93,17 +96,48 @@ int main(void)
   MX_GPIO_Init();
   MX_I2C1_Init();
   MX_USART2_UART_Init();
+  MX_I2C2_Init();
   /* USER CODE BEGIN 2 */
   // Wake MPU6050
   uint8_t data;
-  data = 0x00;
-  HAL_I2C_Mem_Write(&hi2c1, 0xD0, 0x6B, 1, &data, 1, 100);
+  data = 0x01;
+  HAL_I2C_Mem_Write(&hi2c1, MPU_ADDR, 0x6B, 1, &data, 1, 100);
 
   // Read WHO_AM_I
   uint8_t who = 0;
-  HAL_I2C_Mem_Read(&hi2c1, 0xD0, 0x75, 1, &who, 1, 100);
+  HAL_I2C_Mem_Read(&hi2c1, MPU_ADDR, 0x75, 1, &who, 1, 100);
   printf("WHO_AM_I = 0x%02X\r\n", who);
+
+  // Ensure the power is on
+  uint8_t pwr_status = 0xFF;
+  HAL_I2C_Mem_Read(&hi2c1, MPU_ADDR, 0x6B, 1, &pwr_status, 1, 100);
+  printf("PWR_MGMT_1 = 0x%02X\r\n", pwr_status);
+
+  // Gyro bias calibration
+  printf("Calibrating gyro, keep still...\r\n");
+  HAL_Delay(500);
+
+  int32_t sum_x = 0, sum_y = 0, sum_z = 0;
+  const int N = 1000;
+
+  for (int i = 0; i < N; i++) {
+	  uint8_t gyro_raw[6];
+	  if (HAL_I2C_Mem_Read(&hi2c1, MPU_ADDR, 0x43, 1, gyro_raw, 6, 10) == HAL_OK) {
+		  sum_x += (int16_t)(gyro_raw[0] << 8 | gyro_raw[1]);
+		  sum_y += (int16_t)(gyro_raw[2] << 8 | gyro_raw[3]);
+		  sum_z += (int16_t)(gyro_raw[4] << 8 | gyro_raw[5]);
+	  }
+	  HAL_Delay(2);
+  }
+
+	gyro_bias_x = (float)sum_x / N;
+	gyro_bias_y = (float)sum_y / N;
+	gyro_bias_z = (float)sum_z / N;
+
+	printf("Gyro bias: %d %d %d\r\n", (int)gyro_bias_x, (int)gyro_bias_y, (int)gyro_bias_z);
+
   /* USER CODE END 2 */
+
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
   while (1)
@@ -111,17 +145,35 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-	  uint8_t xh, xl, yh, yl, zh, zl;
-	  HAL_I2C_Mem_Read(&hi2c1, 0xD0, 0x3B, 1, &xh, 1, 100);
-	  HAL_I2C_Mem_Read(&hi2c1, 0xD0, 0x3C, 1, &xl, 1, 100);
-	  HAL_I2C_Mem_Read(&hi2c1, 0xD0, 0x3D, 1, &yh, 1, 100);
-	  HAL_I2C_Mem_Read(&hi2c1, 0xD0, 0x3E, 1, &yl, 1, 100);
-	  HAL_I2C_Mem_Read(&hi2c1, 0xD0, 0x3F, 1, &zh, 1, 100);
-	  HAL_I2C_Mem_Read(&hi2c1, 0xD0, 0x40, 1, &zl, 1, 100);
-	  int16_t ax = (int16_t)(xh << 8 | xl);
-	  int16_t ay = (int16_t)(yh << 8 | yl);
-	  int16_t az = (int16_t)(zh << 8 | zl);
-	  printf("ax=%d ay=%d az=%d\r\n", ax, ay, az);
+	  // Read all data at once (accel, temp, gyro)
+	  uint8_t raw_data[14];
+	  HAL_StatusTypeDef ret = HAL_I2C_Mem_Read(&hi2c1, MPU_ADDR, 0x3B, 1, raw_data, 14, 10);
+	  if (ret == HAL_OK) {
+		  int16_t ax = (int16_t)(raw_data[0]  << 8 | raw_data[1]);
+		  int16_t ay = (int16_t)(raw_data[2]  << 8 | raw_data[3]);
+		  int16_t az = (int16_t)(raw_data[4]  << 8 | raw_data[5]);
+		  int16_t t  = (int16_t)(raw_data[6]  << 8 | raw_data[7]);
+		  int16_t gx = (int16_t)(raw_data[8]  << 8 | raw_data[9]);
+		  int16_t gy = (int16_t)(raw_data[10] << 8 | raw_data[11]);
+		  int16_t gz = (int16_t)(raw_data[12] << 8 | raw_data[13]);
+
+		  float ax_g = ax / 16384.0f;
+		  float ay_g = ay / 16384.0f;
+		  float az_g = az / 16384.0f;
+
+		  float temp_c = t / 340.0f + 36.53f;
+
+		  float gx_dps = (gx - gyro_bias_x) / 131.0f;
+		  float gy_dps = (gy - gyro_bias_y) / 131.0f;
+		  float gz_dps = (gz - gyro_bias_z) / 131.0f;
+
+		  float roll = atan2f(ay_g, az_g) * 57.2958f;
+		  float pitch = atan2f(-ax_g, sqrtf(ay_g*ay_g + az_g*az_g)) * 57.2958f;
+		  printf("roll: %f, pitch: %f\r\n", roll, pitch);
+//		  printf("a: %f %f %f, t: %f, g: %f %f %f\r\n", ax_g, ay_g, az_g, temp_c, gx_dps, gy_dps, gz_dps);
+	  }
+
+
 	  HAL_Delay(100);
   }
   /* USER CODE END 3 */
@@ -199,6 +251,40 @@ static void MX_I2C1_Init(void)
   /* USER CODE BEGIN I2C1_Init 2 */
 
   /* USER CODE END I2C1_Init 2 */
+
+}
+
+/**
+  * @brief I2C2 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_I2C2_Init(void)
+{
+
+  /* USER CODE BEGIN I2C2_Init 0 */
+
+  /* USER CODE END I2C2_Init 0 */
+
+  /* USER CODE BEGIN I2C2_Init 1 */
+
+  /* USER CODE END I2C2_Init 1 */
+  hi2c2.Instance = I2C2;
+  hi2c2.Init.ClockSpeed = 100000;
+  hi2c2.Init.DutyCycle = I2C_DUTYCYCLE_2;
+  hi2c2.Init.OwnAddress1 = 0;
+  hi2c2.Init.AddressingMode = I2C_ADDRESSINGMODE_7BIT;
+  hi2c2.Init.DualAddressMode = I2C_DUALADDRESS_DISABLE;
+  hi2c2.Init.OwnAddress2 = 0;
+  hi2c2.Init.GeneralCallMode = I2C_GENERALCALL_DISABLE;
+  hi2c2.Init.NoStretchMode = I2C_NOSTRETCH_DISABLE;
+  if (HAL_I2C_Init(&hi2c2) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN I2C2_Init 2 */
+
+  /* USER CODE END I2C2_Init 2 */
 
 }
 
