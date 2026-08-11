@@ -23,6 +23,7 @@
 /* USER CODE BEGIN Includes */
 #include <stdio.h>
 #include <math.h>
+#include "mpu6050.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -32,8 +33,7 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-#define MPU_ADDR (0x68 << 1)
-//#define
+#define RAD2DEG 57.29578f
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -105,44 +105,14 @@ int main(void)
 	  }
   }
 
-  // Wake MPU6050
-  uint8_t data;
-  data = 0x01;
-  HAL_I2C_Mem_Write(&hi2c1, MPU_ADDR, 0x6B, 1, &data, 1, 100);
+  MPU6050_Init(&hi2c1);
 
-  // Read WHO_AM_I
-  uint8_t who = 0;
-  HAL_I2C_Mem_Read(&hi2c1, MPU_ADDR, 0x75, 1, &who, 1, 100);
-  printf("MPU_6050_WHO_AM_I = 0x%02X\r\n", who);
-
-  // Ensure the power is on
-  uint8_t pwr_status = 0xFF;
-  HAL_I2C_Mem_Read(&hi2c1, MPU_ADDR, 0x6B, 1, &pwr_status, 1, 100);
-  printf("PWR_MGMT_1 = 0x%02X\r\n", pwr_status);
-
-  // Gyro bias calibration
   printf("Calibrating gyro, keep still...\r\n");
-  HAL_Delay(500);
+  MPU6050_CalibrateGyro(1000);
 
-  int32_t sum_x = 0, sum_y = 0, sum_z = 0;
-  const int N = 1000;
-
-  for (int i = 0; i < N; i++) {
-	  uint8_t gyro_raw[6];
-	  if (HAL_I2C_Mem_Read(&hi2c1, MPU_ADDR, 0x43, 1, gyro_raw, 6, 10) == HAL_OK) {
-		  sum_x += (int16_t)(gyro_raw[0] << 8 | gyro_raw[1]);
-		  sum_y += (int16_t)(gyro_raw[2] << 8 | gyro_raw[3]);
-		  sum_z += (int16_t)(gyro_raw[4] << 8 | gyro_raw[5]);
-	  }
-	  HAL_Delay(2);
-  }
-
-	gyro_bias_x = (float)sum_x / N;
-	gyro_bias_y = (float)sum_y / N;
-	gyro_bias_z = (float)sum_z / N;
-
-	printf("Gyro bias: %d %d %d\r\n", (int)gyro_bias_x, (int)gyro_bias_y, (int)gyro_bias_z);
-
+  float gyro_bx, gyro_by, gyro_bz;
+  MPU6050_GetGyroBias(&gyro_bx, &gyro_by, &gyro_bz);
+  printf("Gyro bias: %d, %d, %d\r\n", (int)gyro_bx, (int)gyro_by, (int)gyro_bz);
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -152,35 +122,16 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-	  // Read all data at once (accel, temp, gyro)
-	  uint8_t raw_data[14];
-	  HAL_StatusTypeDef ret = HAL_I2C_Mem_Read(&hi2c1, MPU_ADDR, 0x3B, 1, raw_data, 14, 10);
-	  if (ret == HAL_OK) {
-		  int16_t ax = (int16_t)(raw_data[0]  << 8 | raw_data[1]);
-		  int16_t ay = (int16_t)(raw_data[2]  << 8 | raw_data[3]);
-		  int16_t az = (int16_t)(raw_data[4]  << 8 | raw_data[5]);
-		  int16_t t  = (int16_t)(raw_data[6]  << 8 | raw_data[7]);
-		  int16_t gx = (int16_t)(raw_data[8]  << 8 | raw_data[9]);
-		  int16_t gy = (int16_t)(raw_data[10] << 8 | raw_data[11]);
-		  int16_t gz = (int16_t)(raw_data[12] << 8 | raw_data[13]);
+	  MPU6050_Data d;
+	  if (MPU6050_ReadAll(&d) == HAL_OK) {
+		  float roll = atan2f(d.ay_g, d.az_g) * RAD2DEG;
+		  float pitch = atan2f(-d.ax_g, sqrtf(d.ay_g*d.ay_g + d.az_g*d.az_g)) * RAD2DEG;
 
-		  float ax_g = ax / 16384.0f;
-		  float ay_g = ay / 16384.0f;
-		  float az_g = az / 16384.0f;
-
-		  float temp_c = t / 340.0f + 36.53f;
-
-		  float gx_dps = (gx - gyro_bias_x) / 131.0f;
-		  float gy_dps = (gy - gyro_bias_y) / 131.0f;
-		  float gz_dps = (gz - gyro_bias_z) / 131.0f;
-
-		  float roll = atan2f(ay_g, az_g) * 57.2958f;
-		  float pitch = atan2f(-ax_g, sqrtf(ay_g*ay_g + az_g*az_g)) * 57.2958f;
+		  printf("a: %f %f %f, g: %f %f %f\r\n",
+				  d.ax_g, d.ay_g, d.az_g, d.gx_dps, d.gy_dps, d.gz_dps);
+//		  printf("t: %f\r\n", d.temp_c);
 		  printf("roll: %f, pitch: %f\r\n", roll, pitch);
-//		  printf("a: %f %f %f, t: %f, g: %f %f %f\r\n", ax_g, ay_g, az_g, temp_c, gx_dps, gy_dps, gz_dps);
 	  }
-
-
 	  HAL_Delay(100);
   }
   /* USER CODE END 3 */
